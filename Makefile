@@ -177,6 +177,7 @@ PS4_CLOUD_LAUNCH ?= false
 SWITCH_IP    ?=
 BUILD_CHANNEL      ?= dev
 VERSION_PRERELEASE ?=
+UPDATE_REPO        ?=
 DOCKER_TTY   := $(shell [ -t 0 ] && echo -it || echo -i)
 
 override_path = $(realpath $(patsubst ~/%,$(HOME)/%,$(WITH_$(1))))
@@ -527,6 +528,7 @@ build: platform docker-image arisa-library
 		-e PS4_CLOUD_LAUNCH="$(PS4_CLOUD_LAUNCH)" \
 		-e BUILD_CHANNEL="$(BUILD_CHANNEL)" \
 		-e VERSION_PRERELEASE="$(VERSION_PRERELEASE)" \
+		-e UPDATE_REPO="$(UPDATE_REPO)" \
 		$(DOCKER_IMAGE) \
 		bash "$(CURDIR)/scripts/build-docker.sh"
 	@test -f "$(ARISA_NRO_FILE)" || { printf "$(RED)[x]$(NC) Build failed - NRO not found at $(ARISA_NRO_FILE)\n"; exit 1; }

@@ -23,7 +23,7 @@ PlatformCapability PlatformFactory::fixedCapabilities() noexcept
 
 NxPlatformFactory::NxPlatformFactory(PlatformServices services)
     : m_services(services)
-    , m_updates(services.app, "chiaki-ng/akira")
+    , m_updates(services.app, AKIRA_UPDATE_REPO)
     , m_stats(services.developer, services.wireGuard)
     , m_pads(services.controllers, services.rumble)
 {

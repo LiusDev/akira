@@ -149,6 +149,24 @@ target_compile_definitions(${AKIRA_TARGET} PRIVATE AKIRA_PLATFORM_OUNCE=$<BOOL:$
 target_compile_definitions(${AKIRA_TARGET} PRIVATE AKIRA_PS5_CLOUD_LAUNCH=$<BOOL:${AKIRA_PS5_CLOUD_LAUNCH}>)
 target_compile_definitions(${AKIRA_TARGET} PRIVATE AKIRA_PS4_CLOUD_LAUNCH=$<BOOL:${AKIRA_PS4_CLOUD_LAUNCH}>)
 
+# The GitHub repository the in-app updater reads releases from. A fork that
+# publishes its own builds sets it to itself, so its builds never "update"
+# back to the upstream release.
+set(AKIRA_UPDATE_REPO "" CACHE STRING "owner/name the updater checks; empty for the official repository")
+if (AKIRA_UPDATE_REPO STREQUAL "")
+    if (AKIRA_PLATFORM_OUNCE)
+        set(AKIRA_UPDATE_REPO_RESOLVED "chiaki-ng/akira-ounce")
+    else()
+        set(AKIRA_UPDATE_REPO_RESOLVED "chiaki-ng/akira")
+    endif()
+elseif (AKIRA_UPDATE_REPO MATCHES "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    set(AKIRA_UPDATE_REPO_RESOLVED "${AKIRA_UPDATE_REPO}")
+else()
+    message(FATAL_ERROR "AKIRA_UPDATE_REPO must be owner/name, not ${AKIRA_UPDATE_REPO}")
+endif()
+message(STATUS "Updater repository: ${AKIRA_UPDATE_REPO_RESOLVED}")
+target_compile_definitions(${AKIRA_TARGET} PRIVATE AKIRA_UPDATE_REPO="${AKIRA_UPDATE_REPO_RESOLVED}")
+
 
 set(AKIRA_SERVICE_LIBRARIES
     libchiaking_chiaki_ng

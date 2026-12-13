@@ -61,6 +61,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=nx
 
       - name: Build Akira
+        env:
+          UPDATE_REPO: ${{ github.repository }}
         run: make build-arisa-nx CLOUD=false
 
       - name: Upload NRO artifact

@@ -9,8 +9,9 @@ on:
 permissions: read-all
 
 jobs:
+  # Runs on forks too: a fork's tag publishes a release on the fork, and its
+  # builds take updates from the fork instead of from chiaki-ng/akira.
   build:
-    if: github.repository == 'chiaki-ng/akira'
     runs-on: ubuntu-latest
 
     steps:
@@ -72,6 +73,7 @@ jobs:
         env:
           BUILD_CHANNEL: ${{ steps.version.outputs.channel }}
           VERSION_PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          UPDATE_REPO: ${{ github.repository }}
         run: make build-arisa-nx CLOUD=false
 
       - name: Upload NRO artifact
@@ -162,6 +164,10 @@ jobs:
 
   release:
     needs: [build, build-companion]
+    # build-companion runs only upstream; a fork releases without it.
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.build-companion.result == 'success' || needs.build-companion.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -178,6 +184,7 @@ jobs:
           name: akira-elf
 
       - name: Download companion artifacts
+        if: needs.build-companion.result == 'success'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: akira-companion-*
@@ -215,6 +222,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
           CHANNEL: ${{ needs.build.outputs.channel }}
+          UPSTREAM: ${{ github.repository == 'chiaki-ng/akira' }}
         run: |
           NOTES=$(gh release view "$TAG" --repo "$REPO" --json body -q .body 2>/dev/null || true)
           NOTES=$(printf '%s\n' "$NOTES" | sed '/^<!-- akira-banner -->$/,/^<!-- \/akira-banner -->$/d' | sed '/^<!-- akira-footer -->$/,/^<!-- \/akira-footer -->$/d')
@@ -229,12 +237,18 @@ jobs:
               echo "<!-- /akira-banner -->"
             fi
             echo "<!-- akira-footer -->"
+            if [ "$UPSTREAM" != "true" ]; then
+              echo "**Unofficial build from [${REPO}](https://github.com/${REPO}), based on [chiaki-ng/akira](https://github.com/chiaki-ng/akira). Switch 1 only.**"
+              echo ""
+            fi
             echo "Please read the [README](https://github.com/${REPO}#readme) and the [documentation](https://chiaki-ng.github.io/akira) before getting started."
             echo ""
             echo "For issues, please reach out in [![chiaki-ng discord](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FtAMbRuwXDH%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=chiaki-ng%20discord&logo=discord&color=5865F2)](https://discord.gg/tAMbRuwXDH) and prepare to submit logs when asked."
             echo ""
-            echo "For Switch 2 builds, please go to the [akira-ounce releases](https://github.com/chiaki-ng/akira-ounce/releases/latest)."
-            echo ""
+            if [ "$UPSTREAM" = "true" ]; then
+              echo "For Switch 2 builds, please go to the [akira-ounce releases](https://github.com/chiaki-ng/akira-ounce/releases/latest)."
+              echo ""
+            fi
             echo "---"
             echo ""
             echo "<!-- /akira-footer -->"
