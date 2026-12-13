@@ -167,15 +167,23 @@ void TunnelStack::run(const platform::StopToken& stop)
             more = !ingress.empty();
         }
 
-        platform::Lock lock(lwip);
-        for (const auto& packet : batch)
+        bool delivered = false;
         {
-            wg_netif_input(&tunnelInterface, packet.data, packet.length);
-            wg_recv_slot_release(tunnel, packet.slot);
+            platform::Lock lock(lwip);
+            for (const auto& packet : batch)
+            {
+                wg_netif_input(&tunnelInterface, packet.data, packet.length);
+                wg_recv_slot_release(tunnel, packet.slot);
+            }
+            sys_check_timeouts();
+            const auto next = std::min<std::uint32_t>(sys_timeouts_sleeptime(), longestIdleMilliseconds);
+            idle = more ? std::chrono::milliseconds{0} : std::chrono::milliseconds{next};
+            delivered = std::exchange(datagramsDelivered, false);
         }
-        sys_check_timeouts();
-        const auto next = std::min<std::uint32_t>(sys_timeouts_sleeptime(), longestIdleMilliseconds);
-        idle = more ? std::chrono::milliseconds{0} : std::chrono::milliseconds{next};
+        // One wake-up per batch, not per datagram: each wake can cost the
+        // LAN poller a socket call, and a keyframe arrives as dozens of them.
+        if (delivered)
+            changed();
     }
 }
 
@@ -488,7 +496,7 @@ void TunnelStack::Datagram::onReceive(void* argument, udp_pcb*, pbuf* packet, co
     pbuf_free(packet);
     self->queuedBytes += received.payload.size();
     self->queue.push_back(std::move(received));
-    self->stack->changed();
+    self->stack->datagramsDelivered = true;
 }
 
 auto TunnelStack::Stream::open(std::shared_ptr<TunnelStack> stack) -> Result<std::unique_ptr<Stream>>

@@ -220,6 +220,9 @@ private:
     mutable libchiaking::platform::Mutex lwip;
     netif tunnelInterface{};
     bool interfaceAdded = false;
+    // Set under the lwIP lock when a datagram lands; run() wakes the
+    // watchers once per batch instead of once per datagram.
+    bool datagramsDelivered = false;
     std::vector<Endpoint*> endpoints;
 
     libchiaking::platform::Mutex ingressMutex;
