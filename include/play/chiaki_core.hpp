@@ -65,9 +65,12 @@ public:
     auto chiaki() -> libchiaking::ChiakiNg&;
     auto accounts() noexcept -> accounts::Accounts* { return psnAccounts ? &*psnAccounts : nullptr; }
 
+    // Where each thread role runs. Public so threads started outside the
+    // core, such as the WireGuard receive thread, can match the transport.
+    static auto threadPlacement() noexcept -> libchiaking::platform::horizon::ThreadPlacementPolicy;
+
 private:
     static auto transportSettings() noexcept -> libchiaking::platform::HttpTransportSettings;
-    static auto threadPlacement() noexcept -> libchiaking::platform::horizon::ThreadPlacementPolicy;
 
     void rememberSaved();
 

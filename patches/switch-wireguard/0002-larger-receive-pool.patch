@@ -1,0 +1,13 @@
+diff --git a/src/wg_internal.h b/src/wg_internal.h
+index c184152..5309ab1 100644
+--- a/src/wg_internal.h
++++ b/src/wg_internal.h
+@@ -27,7 +27,7 @@
+ #define WG_REJECT_AFTER_MESSAGES (UINT64_MAX - WG_COUNTER_WINDOW_SIZE - 1)
+ 
+ #define WG_RECV_SLOT_CAP   2048
+-#define WG_RECV_POOL_SIZE  64
++#define WG_RECV_POOL_SIZE  256
+ 
+ struct WgRecvSlot {
+     struct WgRecvSlot* next;

@@ -2,6 +2,8 @@
 #include "settings/developer_settings.hpp"
 #include "play/chiaki_core.hpp"
 #include "network/tunnel_stack.hpp"
+#include <switch.h>
+#include <wg_thread.h>
 #include <algorithm>
 #include <array>
 #include <format>
@@ -17,6 +19,23 @@
 
 namespace akira::network {
 
+namespace {
+
+// The receive thread polls the tunnel socket and decrypts every packet, so it
+// is on the stream's hot path. Run it where and as urgently as the core's
+// transport thread instead of as a default pthread.
+void placeTunnelThread(WgThreadName name, void*)
+{
+    if (name != WG_THREAD_NAME_RECV)
+        return;
+    const auto transport =
+        play::ChiakiCore::threadPlacement().placement(libchiaking::platform::ThreadRole::transport);
+    static_cast<void>(svcSetThreadPriority(CUR_THREAD_HANDLE, transport.priority()));
+    static_cast<void>(svcSetThreadCoreMask(CUR_THREAD_HANDLE, transport.core(), 1u << transport.core()));
+}
+
+}
+
 void WireGuardManager::forwardLibraryLog(const char* message) {
     const settings::DeveloperSettings* developer = libraryLogSettings.load(std::memory_order_acquire);
     if (developer && developer->wireguardLog())
@@ -28,11 +47,13 @@ WireGuardManager::WireGuardManager(const settings::DeveloperSettings& developer,
     memset(&config, 0, sizeof(config));
     libraryLogSettings.store(&developer, std::memory_order_release);
     wg_set_log_callback(forwardLibraryLog);
+    wg_thread_set_affinity_cb(placeTunnelThread, nullptr);
 }
 
 WireGuardManager::~WireGuardManager() {
     disconnect();
     libraryLogSettings.store(nullptr, std::memory_order_release);
+    wg_thread_set_affinity_cb(nullptr, nullptr);
 }
 
 bool WireGuardManager::configExists() const {

@@ -1,0 +1,39 @@
+diff --git a/src/platform_switch.c b/src/platform_switch.c
+index a54b8ac..9dc750f 100755
+--- a/src/platform_switch.c
++++ b/src/platform_switch.c
+@@ -23,7 +23,9 @@ int wg_socket_open(WgTunnel* tun) {
+     int yes = 1;
+     setsockopt(tun->socket_fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+ 
+-    int rcvbuf = 0x19000;
++    /* Matches the app's UDP receive buffer, so a keyframe burst at a high
++     * bitrate fits before the receive thread drains it. */
++    int rcvbuf = 0x40000;
+     setsockopt(tun->socket_fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+ 
+     int flags = fcntl(tun->socket_fd, F_GETFL, 0);
+@@ -35,7 +37,9 @@ int wg_socket_open(WgTunnel* tun) {
+ }
+ 
+ int wg_socket_send(WgTunnel* tun, const void* data, size_t len) {
+-    for (int retry = 0; retry < 10; retry++) {
++    /* Callers hold the lwIP lock, so never sleep here: wait briefly for room
++     * once, then drop the datagram and let the protocol above recover. */
++    for (int attempt = 0; attempt < 2; attempt++) {
+         ssize_t sent = sendto(tun->socket_fd, data, len, 0,
+                               (struct sockaddr*)&tun->endpoint,
+                               sizeof(tun->endpoint));
+@@ -43,7 +47,11 @@ int wg_socket_send(WgTunnel* tun, const void* data, size_t len) {
+             return (int)sent;
+         if (errno != EAGAIN && errno != EWOULDBLOCK)
+             return WG_ERR_SOCKET;
+-        wg_sleep_ms(1);
++        if (attempt == 0) {
++            struct pollfd pfd = { .fd = tun->socket_fd, .events = POLLOUT, .revents = 0 };
++            if (poll(&pfd, 1, 2) <= 0)
++                break;
++        }
+     }
+     return WG_ERR_SOCKET;
+ }
