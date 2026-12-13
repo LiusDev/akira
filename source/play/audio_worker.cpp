@@ -9,8 +9,11 @@ namespace akira::play {
 AudioWorker::AudioWorker(Play play, libchiaking::platform::ThreadingProvider& threading)
     : play(std::move(play))
 {
+    // Not unspecified: ChiakiCore demotes that role for background work, and
+    // audio starved by video decode is heard as crackle. Session runs on the
+    // same core at the normal priority.
     auto started = libchiaking::platform::Thread::start(threading, "audio",
-        libchiaking::platform::ThreadRole::unspecified, [this](libchiaking::platform::StopToken) { run(); });
+        libchiaking::platform::ThreadRole::session, [this](libchiaking::platform::StopToken) { run(); });
     if (!started)
         throw app::Exception("Failed to start the audio thread");
     thread = std::move(started).value();
