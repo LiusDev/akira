@@ -43,6 +43,15 @@ CORE_DIR="${WITH_CORE:-${SOURCE_DIR}/library/libchiaki-core}"
 WIREGUARD_DIR="${WITH_WIREGUARD:-${SOURCE_DIR}/library/switch-wireguard}"
 LWIP_DIR="${WITH_LWIP:-${SOURCE_DIR}/library/lwip}"
 
+# Local fixes to the pinned submodules live in patches/. An override tree is
+# mounted read-only and is the developer's own, so it is left alone.
+PATCHED_LIBRARIES=()
+[ -z "${WITH_CORE}" ] && PATCHED_LIBRARIES+=(libchiaki-core)
+[ -z "${WITH_WIREGUARD}" ] && PATCHED_LIBRARIES+=(switch-wireguard)
+if [ "${#PATCHED_LIBRARIES[@]}" -gt 0 ]; then
+    bash "${SOURCE_DIR}/scripts/apply-patches.sh" "${SOURCE_DIR}" "${PATCHED_LIBRARIES[@]}"
+fi
+
 for override in CORE WIREGUARD LWIP NX_DEPS CURL FFMPEG NGHTTP2 SIMDUTF; do
     variable="WITH_${override}"
     if [ -n "${!variable}" ]; then
