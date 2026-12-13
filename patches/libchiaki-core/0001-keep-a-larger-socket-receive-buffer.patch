@@ -1,0 +1,18 @@
+diff --git a/src/core/net/transport/datagram/udp_transport.cpp b/src/core/net/transport/datagram/udp_transport.cpp
+index 451d552..58a25c8 100644
+--- a/src/core/net/transport/datagram/udp_transport.cpp
++++ b/src/core/net/transport/datagram/udp_transport.cpp
+@@ -25,8 +25,12 @@ TransportError ProviderUdpTransport::map_error(
+ auto ProviderUdpTransport::raise_receive_window(
+     platform::UdpSocket& socket) noexcept -> std::optional<std::size_t> {
+   const auto current = socket.receive_buffer_size();
++  // Fall back to the smaller window only when it is still a raise: a host
++  // that gives every socket more than the window but refuses the full
++  // request must keep what it already gave.
+   if ((!current || current.value() < socket_receive_buffer) &&
+-      !socket.set_receive_buffer_size(socket_receive_buffer))
++      !socket.set_receive_buffer_size(socket_receive_buffer) &&
++      (!current || current.value() < socket_receive_window))
+     static_cast<void>(socket.set_receive_buffer_size(socket_receive_window));
+   const auto raised = socket.receive_buffer_size();
+   if (!raised) return std::nullopt;

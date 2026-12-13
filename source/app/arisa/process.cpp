@@ -15,8 +15,12 @@ extern "C" void userAppInit()
     const bool application = type == AppletType_Application || type == AppletType_SystemApplication;
     config.num_bsd_sessions = application ? 12 : 2;
     config.sb_efficiency = application ? 8 : 1;
+    // Each UDP socket starts with this receive buffer. The core asks for more,
+    // and keeps this size if Horizon refuses. 512 KiB holds a keyframe burst
+    // at the top bitrates; libnx reserves sb_efficiency times it as transfer
+    // memory.
     if (application)
-        config.udp_rx_buf_size = 0x40000;
+        config.udp_rx_buf_size = 0x80000;
     socketInitialize(&config);
 
     nxlinkSocket = nxlinkStdio();
