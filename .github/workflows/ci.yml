@@ -76,6 +76,8 @@ jobs:
           path: build/arisa-nx/akira.elf
 
   build-ounce:
+    # Switch 2 builds run only upstream; forks build Switch 1 alone.
+    if: github.repository == 'chiaki-ng/akira'
     runs-on: ubuntu-latest
 
     steps:
