@@ -1,0 +1,45 @@
+diff --git a/src/core/net/nat/stun/mapping_estimate.cpp b/src/core/net/nat/stun/mapping_estimate.cpp
+index 8853b5f..448d620 100644
+--- a/src/core/net/nat/stun/mapping_estimate.cpp
++++ b/src/core/net/nat/stun/mapping_estimate.cpp
+@@ -6,6 +6,31 @@
+ 
+ namespace libchiaking::net::nat::stun {
+ 
++namespace {
++
++/// @brief Whether a public STUN server's answer cannot be this client's
++/// address on the internet.
++///
++/// A server that sits behind its own NAT answers with the private address it
++/// sees, and offering that to the console makes the data holepunch fail. Such
++/// answers are skipped so the next server is asked instead.
++///
++/// @param address The mapped address the server reported.
++/// @return True for a private, shared, loopback, link-local or "this
++///     network" IPv4 address.
++constexpr auto unroutable_mapping(const platform::IpAddress& address) noexcept
++    -> bool {
++  if (!address.is_ipv4()) return false;
++  const auto octets = address.ipv4_bytes();
++  return octets[0] == 0 || octets[0] == 10 || octets[0] == 127 ||
++         (octets[0] == 100 && (octets[1] & 0xc0) == 64) ||
++         (octets[0] == 169 && octets[1] == 254) ||
++         (octets[0] == 172 && (octets[1] & 0xf0) == 16) ||
++         (octets[0] == 192 && octets[1] == 168);
++}
++
++}  // namespace
++
+ auto AllocationDiscovery::estimate(
+     std::span<const platform::SocketEndpoint> observations)
+     -> Expected<StunAllocationEstimate, StunAllocationError> {
+@@ -240,7 +265,7 @@ auto AllocationDiscovery::discover(
+         });
+     if (stop.stop_requested())
+       return unexpected(StunAllocationDiscoveryError::cancelled);
+-    if (!mapped) continue;
++    if (!mapped || unroutable_mapping(mapped.value().address)) continue;
+     if (reuse) {
+       auto result = *state.allocation;
+       result.projected = mapped.value();
