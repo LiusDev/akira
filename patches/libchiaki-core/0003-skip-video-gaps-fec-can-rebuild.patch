@@ -1,0 +1,221 @@
+diff --git a/src/core/net/protocol/remote_play/stream/video_reorder_queue.cpp b/src/core/net/protocol/remote_play/stream/video_reorder_queue.cpp
+index 7f51c86..0e5591d 100644
+--- a/src/core/net/protocol/remote_play/stream/video_reorder_queue.cpp
++++ b/src/core/net/protocol/remote_play/stream/video_reorder_queue.cpp
+@@ -24,7 +24,7 @@ void VideoReorderQueue::push(takion::AvPacketValues unit, std::uint64_t now_us,
+     for (auto excess = distance - capacity; excess != 0 && count_ != 0;
+          --excess) {
+       if (auto& held = slot(begin_)) {
+-        ready.push_back(std::move(*held));
++        release(std::move(*held), ready);
+         held.reset();
+       } else {
+         ++skipped_;
+@@ -48,7 +48,7 @@ void VideoReorderQueue::flush(std::uint64_t now_us,
+   while (progressed) {
+     progressed = false;
+     while (count_ != 0 && slot(begin_)) {
+-      ready.push_back(std::move(*slot(begin_)));
++      release(std::move(*slot(begin_)), ready);
+       slot(begin_).reset();
+       ++begin_;
+       --count_;
+@@ -66,13 +66,14 @@ void VideoReorderQueue::flush(std::uint64_t now_us,
+         break;
+       }
+     }
+-    if (!head_wait_start_us_) {
++    const bool recoverable = head_gap_recoverable();
++    if (!head_wait_start_us_ && !recoverable) {
+       head_wait_start_us_ = now_us;
+       head_wait_sequence_ = begin_;
+       break;
+     }
+-    if (now_us < *head_wait_start_us_ ||
+-        now_us - *head_wait_start_us_ <= head_timeout_us)
++    if (!recoverable && (now_us < *head_wait_start_us_ ||
++                         now_us - *head_wait_start_us_ <= head_timeout_us))
+       break;
+     std::size_t skipped = 0;
+     while (skipped < count_ &&
+@@ -87,6 +88,44 @@ void VideoReorderQueue::flush(std::uint64_t now_us,
+   }
+ }
+ 
++void VideoReorderQueue::release(takion::AvPacketValues unit,
++                                 std::vector<takion::AvPacketValues>& ready) {
++  if (released_frame_ == unit.frame_index) {
++    ++released_in_frame_;
++  } else {
++    released_frame_ = unit.frame_index;
++    released_in_frame_ = 1;
++  }
++  ready.push_back(std::move(unit));
++}
++
++auto VideoReorderQueue::head_gap_recoverable() noexcept -> bool {
++  if (count_ == 0 || slot(begin_)) return false;
++  std::size_t next = 1;
++  while (next < count_ && !slot(static_cast<std::uint16_t>(begin_ + next)))
++    ++next;
++  if (next >= count_) return false;
++  const auto& after = *slot(static_cast<std::uint16_t>(begin_ + next));
++  // The gap must sit inside the frame of the unit after it. A gap before
++  // that frame's first unit may be the tail of an earlier frame, which
++  // nothing held can vouch for, so it is left to the timeout.
++  const auto frame_first =
++      static_cast<std::uint16_t>(after.packet_index - after.unit_index);
++  if (static_cast<std::uint16_t>(begin_ - frame_first) >= after.unit_index)
++    return false;
++  const auto total = after.units_in_frame_total;
++  const auto fec = after.units_in_frame_fec;
++  if (total == 0 || fec == 0 || fec >= total) return false;
++  const auto sources = static_cast<std::size_t>(total - fec);
++  std::size_t have =
++      released_frame_ == after.frame_index ? released_in_frame_ : 0;
++  for (std::size_t offset = next; offset < count_; ++offset) {
++    const auto& held = slot(static_cast<std::uint16_t>(begin_ + offset));
++    if (held && held->frame_index == after.frame_index) ++have;
++  }
++  return have >= sources;
++}
++
+ auto VideoReorderQueue::waiting() const noexcept -> bool { return count_ != 0; }
+ 
+ auto VideoReorderQueue::next_deadline_us() const noexcept
+@@ -102,6 +141,8 @@ void VideoReorderQueue::reset() noexcept {
+   count_ = 0;
+   head_wait_start_us_.reset();
+   head_wait_sequence_ = 0;
++  released_frame_.reset();
++  released_in_frame_ = 0;
+ }
+ 
+ auto VideoReorderQueue::slot(std::uint16_t sequence) noexcept
+diff --git a/src/core/net/protocol/remote_play/stream/video_reorder_queue.hpp b/src/core/net/protocol/remote_play/stream/video_reorder_queue.hpp
+index 39781d1..b03fb7a 100644
+--- a/src/core/net/protocol/remote_play/stream/video_reorder_queue.hpp
++++ b/src/core/net/protocol/remote_play/stream/video_reorder_queue.hpp
+@@ -17,7 +17,9 @@ namespace libchiaking::net::protocol::remote_play {
+ ///
+ /// Units are released in order of their 16-bit packet index (which wraps).
+ /// When the next unit is missing the queue waits up to head_timeout_us, then
+-/// skips the gap. Units older than the window are released at once and
++/// skips the gap. A gap inside a frame is skipped at once when the units of
++/// that frame already delivered or held are enough for FEC to rebuild it,
++/// since waiting would only delay a frame that is already complete. Units older than the window are released at once and
+ /// duplicates are dropped and counted. A unit beyond the window releases the
+ /// held units it pushes out and skips the gaps between them. The first unit
+ /// starts the window at the first packet of its frame. Not thread-safe.
+@@ -72,6 +74,20 @@ class VideoReorderQueue {
+   auto slot(std::uint16_t sequence) noexcept
+       -> std::optional<takion::AvPacketValues>&;
+ 
++  /// @brief Hands a unit on in order, noting how many units of its frame
++  /// have gone out.
++  ///
++  /// @param unit The unit.
++  /// @param ready Where it is appended.
++  void release(takion::AvPacketValues unit,
++               std::vector<takion::AvPacketValues>& ready);
++
++  /// @brief Whether the gap at the head lies inside a frame that FEC can
++  /// already rebuild from the units delivered and held.
++  ///
++  /// @return True when the gap can be skipped without waiting.
++  auto head_gap_recoverable() noexcept -> bool;
++
+   /// @brief Places a unit in the window, moving the window when needed.
+   ///
+   /// @param sequence The unit's packet index.
+@@ -92,6 +108,10 @@ class VideoReorderQueue {
+   std::optional<std::uint64_t> head_wait_start_us_;
+   /// @brief The head index being waited for.
+   std::uint16_t head_wait_sequence_{};
++  /// @brief The frame whose units were released last.
++  std::optional<std::uint16_t> released_frame_;
++  /// @brief How many units of released_frame_ have been released.
++  std::size_t released_in_frame_{};
+   /// @brief Indexes skipped.
+   std::uint64_t skipped_{};
+   /// @brief Units dropped.
+diff --git a/tests/unit/core/net/protocol/remote_play/stream/video_reorder_queue_tests.cpp b/tests/unit/core/net/protocol/remote_play/stream/video_reorder_queue_tests.cpp
+index d135e10..e804676 100644
+--- a/tests/unit/core/net/protocol/remote_play/stream/video_reorder_queue_tests.cpp
++++ b/tests/unit/core/net/protocol/remote_play/stream/video_reorder_queue_tests.cpp
+@@ -25,6 +25,19 @@ class VideoReorderQueue : public ::testing::Test {
+ 
+   void flush(std::uint64_t now_us) { queue.flush(now_us, ready); }
+ 
++  void push_framed(std::uint16_t index, std::uint64_t now_us,
++                   std::uint16_t frame, std::uint16_t unit,
++                   std::uint16_t total, std::uint16_t fec) {
++    takion::AvPacketValues values{};
++    values.type = takion::PacketType{0x02};
++    values.packet_index = index;
++    values.frame_index = frame;
++    values.unit_index = unit;
++    values.units_in_frame_total = total;
++    values.units_in_frame_fec = fec;
++    queue.push(values, now_us, ready);
++  }
++
+   auto take() -> Indices {
+     Indices out;
+     for (const auto& values : ready) out.push_back(values.packet_index);
+@@ -157,5 +170,55 @@ TEST_F(VideoReorderQueue, RestartsFromTheNextPacketAfterAReset) {
+   EXPECT_EQ(take(), Indices{7});
+ }
+ 
++TEST_F(VideoReorderQueue, SkipsAGapAtOnceWhenFecCanRebuildTheFrame) {
++  // Frame 7: six units, two of them FEC, so any four rebuild it.
++  push_framed(100, 0, 7, 0, 6, 2);
++  push_framed(101, 0, 7, 1, 6, 2);
++  EXPECT_EQ(take(), (Indices{100, 101}));
++  push_framed(103, 1'000, 7, 3, 6, 2);
++  EXPECT_TRUE(ready.empty());
++  push_framed(104, 1'000, 7, 4, 6, 2);
++  EXPECT_EQ(take(), (Indices{103, 104}));
++  EXPECT_EQ(queue.skipped(), 1U);
++  EXPECT_FALSE(queue.waiting());
++}
++
++TEST_F(VideoReorderQueue, WaitsForAGapWhileFecCannotRebuildTheFrameYet) {
++  // Frame 8: six units, one of them FEC, so five are needed.
++  push_framed(200, 0, 8, 0, 6, 1);
++  push_framed(201, 0, 8, 1, 6, 1);
++  EXPECT_EQ(take(), (Indices{200, 201}));
++  push_framed(203, 1'000, 8, 3, 6, 1);
++  push_framed(204, 1'000, 8, 4, 6, 1);
++  EXPECT_TRUE(ready.empty());
++  EXPECT_TRUE(queue.waiting());
++  push_framed(205, 2'000, 8, 5, 6, 1);
++  EXPECT_EQ(take(), (Indices{203, 204, 205}));
++  EXPECT_EQ(queue.skipped(), 1U);
++}
++
++TEST_F(VideoReorderQueue, LeavesAGapAtTheEndOfAFrameToTheTimeout) {
++  // Frame 9 has units 300 to 302; 302 is missing and frame 10 starts at 303,
++  // so nothing held tells whether frame 9 can be rebuilt.
++  push_framed(300, 0, 9, 0, 3, 1);
++  push_framed(301, 0, 9, 1, 3, 1);
++  EXPECT_EQ(take(), (Indices{300, 301}));
++  push_framed(303, 1'000, 10, 0, 2, 1);
++  push_framed(304, 1'000, 10, 1, 2, 1);
++  EXPECT_TRUE(ready.empty());
++  flush(17'001);
++  EXPECT_EQ(take(), (Indices{303, 304}));
++}
++
++TEST_F(VideoReorderQueue, SkipsAMissingFirstUnitWhenFecCanRebuildIt) {
++  push_framed(400, 0, 11, 0, 1, 0);
++  EXPECT_EQ(take(), Indices{400});
++  // Frame 12 is 401 to 403 with one FEC unit; 401 is lost.
++  push_framed(402, 1'000, 12, 1, 3, 1);
++  EXPECT_TRUE(ready.empty());
++  push_framed(403, 1'000, 12, 2, 3, 1);
++  EXPECT_EQ(take(), (Indices{402, 403}));
++}
++
+ }  // namespace
+ }  // namespace remote_play_test
