@@ -1,0 +1,51 @@
+diff --git a/src/core/play/adapters/links/internet/internet_link.cpp b/src/core/play/adapters/links/internet/internet_link.cpp
+index 0de7324..e2880a3 100644
+--- a/src/core/play/adapters/links/internet/internet_link.cpp
++++ b/src/core/play/adapters/links/internet/internet_link.cpp
+@@ -188,7 +188,8 @@ class InternetLink final : public Link,
+   [[nodiscard]] auto wait(std::chrono::milliseconds timeout)
+       -> Result override {
+     const platform::Pollable* ctrl_pollable = nullptr;
+-    if (stream_.ctrl_open() && ctrl_ && ctrl_->connected.transport)
++    if (stream_.ctrl_open() && ctrl_ && ctrl_->connected.transport &&
++        !ctrl_cooling_down())
+       ctrl_pollable = ctrl_->connected.transport->pollable();
+     return stream_.wait(timeout, {ctrl_pollable});
+   }
+@@ -540,9 +541,16 @@ class InternetLink final : public Link,
+ 
+   [[nodiscard]] auto receive_ctrl(
+       net::transport::rudp::ReliableChannel& channel) -> std::optional<Result> {
++    if (ctrl_cooling_down()) return std::nullopt;
++    // Once streaming, wait() already blocks on the ctrl socket alongside
++    // the media, so waiting here again only holds back the video for up to
++    // ctrl_receive_poll_us on every pass. Take what is there and move on.
++    const auto ctrl_wait =
++        stream_.streaming()
++            ? std::chrono::microseconds{0}
++            : std::chrono::microseconds{rp::ctrl_receive_poll_us};
+     auto received = ctrl_->session->receive_once(
+-        channel, crypto_, configuration_.console.target,
+-        std::chrono::microseconds{rp::ctrl_receive_poll_us}, {});
++        channel, crypto_, configuration_.console.target, ctrl_wait, {});
+     const auto& evidence = ctrl_->session->pump_state().last_receive;
+     if (!received &&
+         received.error() != play::internet::remote_ctrl::PumpError::timeout) {
+@@ -658,6 +666,17 @@ class InternetLink final : public Link,
+            error == E::counter_exhausted || error == E::stale_attempt;
+   }
+ 
++  // After a Ctrl failure while streaming, leave the Ctrl socket alone for a
++  // moment. A socket stuck in an error state polls readable at once, and
++  // without the pause the pump would spin on it without reading any video.
++  static constexpr std::uint64_t ctrl_trouble_pause_us = 50'000;
++
++  [[nodiscard]] auto ctrl_cooling_down() const -> bool {
++    return stream_.streaming() && last_ctrl_trouble_us_ &&
++           clock_.now_microseconds() - *last_ctrl_trouble_us_ <
++               ctrl_trouble_pause_us;
++  }
++
+   [[nodiscard]] auto tolerate_ctrl_trouble(std::string_view what) -> Result {
+     last_ctrl_trouble_us_ = clock_.now_microseconds();
+     if (ctrl_health_ == CtrlHealth::steady) {
